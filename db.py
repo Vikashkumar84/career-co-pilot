@@ -11,17 +11,27 @@ import json
 import sqlite3
 import mysql.connector
 from mysql.connector import Error
-from dotenv import load_dotenv
+from dotenv import dotenv_values
 
 _BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-load_dotenv(os.path.join(_BASE_DIR, "host.env"))
-load_dotenv(os.path.join(_BASE_DIR, ".env"))
+
+def _load_environment_files():
+    for filename in (".env", "host.env"):
+        for key, value in dotenv_values(os.path.join(_BASE_DIR, filename)).items():
+            if key in os.environ or not value:
+                continue
+            normalized = value.strip().lower()
+            if "replace_with" in normalized or normalized in ("your_gemini_api_key_here", "placeholder"):
+                continue
+            os.environ[key] = value
+
+_load_environment_files()
 
 DB_HOST = os.getenv("DB_HOST", "127.0.0.1")
 DB_PORT = int(os.getenv("DB_PORT", "3306"))
 DB_NAME = os.getenv("DB_NAME", "career_copilot")
 DB_USER = os.getenv("DB_USER", "career_app")
-DB_PASSWORD = os.getenv("DB_PASSWORD", "Vikash@8400")
+DB_PASSWORD = os.getenv("DB_PASSWORD", "")
 
 _USE_SQLITE_FALLBACK = False
 
@@ -107,7 +117,7 @@ def get_db_connection():
                 host=os.getenv("DB_HOST", "127.0.0.1"),
                 port=int(os.getenv("DB_PORT", "3306")),
                 user=os.getenv("DB_USER", "career_app"),
-                password=os.getenv("DB_PASSWORD", "Vikash@8400"),
+                password=os.getenv("DB_PASSWORD", ""),
                 database=os.getenv("DB_NAME", "career_copilot"),
                 charset="utf8mb4",
                 use_unicode=True,
@@ -232,6 +242,23 @@ def init_db():
         for stmt in ddl_statements:
             cur.execute(stmt)
         conn.commit()
+
+        roadmap_cur = conn.cursor()
+        roadmap_cur.execute("PRAGMA table_info(roadmap_steps)")
+        roadmap_columns = {row[1] for row in roadmap_cur.fetchall()}
+        sqlite_migrations = [
+            ("status", "VARCHAR(50) DEFAULT 'Not Started'"),
+            ("icon", "VARCHAR(60) DEFAULT 'fa-circle-check'"),
+            ("skills_csv", "TEXT"),
+            ("completed_at", "TIMESTAMP DEFAULT NULL"),
+        ]
+        for column_name, column_definition in sqlite_migrations:
+            if column_name not in roadmap_columns:
+                roadmap_cur.execute(
+                    f"ALTER TABLE roadmap_steps ADD COLUMN {column_name} {column_definition}"
+                )
+        conn.commit()
+        roadmap_cur.close()
         cur.close()
     else:
         # MySQL schema verification & migrations

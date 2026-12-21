@@ -33,7 +33,7 @@ from flask import (
 )
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
-from dotenv import load_dotenv
+from dotenv import dotenv_values
 import io
 import google.generativeai as genai
 try:
@@ -48,8 +48,18 @@ from db import get_db_connection, init_db
 # App Initialization & Hardened Session Config
 # ---------------------------------------------------------------------------
 _BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-load_dotenv(os.path.join(_BASE_DIR, "host.env"))
-load_dotenv(os.path.join(_BASE_DIR, ".env"))
+
+def _load_environment_files():
+    for filename in (".env", "host.env"):
+        for key, value in dotenv_values(os.path.join(_BASE_DIR, filename)).items():
+            if key in os.environ or not value:
+                continue
+            normalized = value.strip().lower()
+            if "replace_with" in normalized or normalized in ("your_gemini_api_key_here", "placeholder"):
+                continue
+            os.environ[key] = value
+
+_load_environment_files()
 
 app = Flask(__name__)
 
@@ -73,6 +83,11 @@ app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(hours=12)
 # Configure Google Gemini Pro Engine
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 GEMINI_MODEL_NAME = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+
+def _gemini_key_is_configured() -> bool:
+    value = os.getenv("GEMINI_API_KEY", "").strip()
+    return bool(value) and "replace_with" not in value.lower() and value != "your_gemini_api_key_here"
+
 _GEMINI_MODEL_PRIORITY = [
     GEMINI_MODEL_NAME,
     "gemini-2.5-flash",
@@ -82,7 +97,7 @@ _GEMINI_MODEL_PRIORITY = [
     "gemini-pro",
 ]
 
-if GEMINI_API_KEY and GEMINI_API_KEY != "your_gemini_api_key_here":
+if _gemini_key_is_configured():
     genai.configure(api_key=GEMINI_API_KEY)
 
 # Initialize MySQL tables on startup
@@ -338,7 +353,7 @@ def login_required(f):
 def call_gemini_pro(prompt: str, system_instruction: str = "") -> str:
     """Query Gemini with model priority fallback. All credentials remain server-side."""
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
-    if not api_key or api_key == "your_gemini_api_key_here":
+    if not _gemini_key_is_configured():
         raise ValueError(
             "[Config Error] GEMINI_API_KEY is missing or set to placeholder. "
             "Please add a valid key to host.env: GEMINI_API_KEY=your_real_key"
