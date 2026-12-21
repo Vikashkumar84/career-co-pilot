@@ -47,7 +47,9 @@ from db import get_db_connection, init_db
 # ---------------------------------------------------------------------------
 # App Initialization & Hardened Session Config
 # ---------------------------------------------------------------------------
-load_dotenv("host.env")
+_BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+load_dotenv(os.path.join(_BASE_DIR, "host.env"))
+load_dotenv(os.path.join(_BASE_DIR, ".env"))
 
 app = Flask(__name__)
 

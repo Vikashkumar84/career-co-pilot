@@ -8,7 +8,12 @@ This repo is a **Flask educational prototype**. Registration/login do NOT authen
 2. Create a GitHub repository. Upload **all files inside this directory** to the **root** of that repository (or keep them nested and set Render's Root Directory to `career-copilot`). GitHub web interface: **Add file > Upload files > Commit changes**. Do **not** upload `.env`, database files, or secrets.
 3. Visit https://dashboard.render.com > **New > Web Service**, connect GitHub, and choose the repo.
 4. Choose **Python 3** runtime, **Free** instance if available, **Build Command** `pip install -r requirements.txt`, **Start Command** `gunicorn app:app --bind 0.0.0.0:$PORT`. If repo's root contains the outer folder, set **Root Directory** to `career-copilot`.
-5. Click **Deploy Web Service** and wait for status **Live**. The service receives a public HTTPS `*.onrender.com` address.
+5. Under **Environment > Environment Variables**, add:
+   - `GEMINI_API_KEY` — your Google Gemini API key (required for AI career analysis, resume parsing, and chat)
+   - `SECRET_KEY` — a strong random 32+ character string for session/CSRF signing
+   - `FLASK_ENV` — `production`
+   - `GEMINI_MODEL` — `gemini-2.5-flash` (optional)
+6. Click **Deploy Web Service** and wait for status **Live**. The service receives a public HTTPS `*.onrender.com` address.
 
 The optional `render.yaml` can be used for infrastructure-as-code / Render Blueprint deployment, but manual web service setup is easiest to understand.
 

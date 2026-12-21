@@ -1,4 +1,5 @@
 @echo off
+cd /d "%~dp0"
 title Career Copilot — AI SaaS Platform
 echo ======================================================================
 echo           Career Copilot — Powered by Google Gemini Pro
