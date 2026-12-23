@@ -14,3 +14,18 @@ services:
         value: production
       - key: GEMINI_MODEL
         value: gemini-2.5-flash
+      # Note: Render free tier uses ephemeral disk storage.
+      # Configure an external MySQL database (DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASSWORD)
+      # or mount a Render Persistent Disk and set SQLITE_PATH (e.g. /var/data/career_copilot.db).
+      # - key: SQLITE_PATH
+      #   value: /var/data/career_copilot.db
+      # - key: DB_HOST
+      #   sync: false
+      # - key: DB_PORT
+      #   value: "3306"
+      # - key: DB_NAME
+      #   sync: false
+      # - key: DB_USER
+      #   sync: false
+      # - key: DB_PASSWORD
+      #   sync: false

@@ -42,7 +42,8 @@ try:
 except ImportError:
     _PYPDF_AVAILABLE = False
 
-from db import get_db_connection, init_db
+from markupsafe import escape
+from db import get_db_connection, init_db, SQLiteConnectionWrapper
 
 # ---------------------------------------------------------------------------
 # App Initialization & Hardened Session Config
@@ -881,146 +882,149 @@ def profile():
 
     if request.method == "POST":
         action = request.form.get("action", "")
+        try:
+            # 1. Update personal details with SSRF URL validation
+            if action == "profile":
+                name = request.form.get("name", "").strip()
+                education = request.form.get("education", "").strip()
+                branch = request.form.get("branch", "").strip()
+                career_goal = request.form.get("career_goal", "").strip()
+                github_url = request.form.get("github_url", "").strip()
+                linkedin_url = request.form.get("linkedin_url", "").strip()
 
-        # 1. Update personal details with SSRF URL validation
-        if action == "profile":
-            name = request.form.get("name", "").strip()
-            education = request.form.get("education", "").strip()
-            branch = request.form.get("branch", "").strip()
-            career_goal = request.form.get("career_goal", "").strip()
-            github_url = request.form.get("github_url", "").strip()
-            linkedin_url = request.form.get("linkedin_url", "").strip()
+                if github_url and not is_safe_external_url(github_url, ("github.com",)):
+                    flash("Invalid GitHub URL. Must be an official github.com profile link.", "error")
+                    return redirect(url_for("profile"))
 
-            if github_url and not is_safe_external_url(github_url, ("github.com",)):
-                flash("Invalid GitHub URL. Must be an official github.com profile link.", "error")
-                return redirect(url_for("profile"))
+                if linkedin_url and not is_safe_external_url(linkedin_url, ("linkedin.com",)):
+                    flash("Invalid LinkedIn URL. Must be an official linkedin.com profile link.", "error")
+                    return redirect(url_for("profile"))
 
-            if linkedin_url and not is_safe_external_url(linkedin_url, ("linkedin.com",)):
-                flash("Invalid LinkedIn URL. Must be an official linkedin.com profile link.", "error")
-                return redirect(url_for("profile"))
-
-            conn = get_db_connection()
-            cur = conn.cursor()
-            cur.execute(
-                """UPDATE users SET name=%s, education=%s, branch=%s,
-                   career_goal=%s, github_url=%s, linkedin_url=%s WHERE id=%s""",
-                (name, education, branch, career_goal, github_url, linkedin_url, uid),
-            )
-            conn.commit()
-            cur.close()
-            conn.close()
-
-            session["user_name"] = name
-            flash("Profile updated successfully.", "success")
-            return redirect(url_for("profile"))
-
-        # 2. Update skills list
-        elif action == "skills":
-            skills_input = request.form.get("skills_input", "").strip()
-            new_skills = [s.strip() for s in skills_input.split(",") if s.strip()]
-
-            conn = get_db_connection()
-            cur = conn.cursor()
-            cur.execute("DELETE FROM user_skills WHERE user_id = %s AND status = 'have'", (uid,))
-            for skill in new_skills:
-                # Ensure skill exists in skills table
-                cur.execute("INSERT IGNORE INTO skills (name, category) VALUES (%s, 'General')", (skill,))
-                cur.execute("SELECT id FROM skills WHERE name = %s", (skill,))
-                s_row = cur.fetchone()
-                if s_row:
-                    s_id = s_row[0] if isinstance(s_row, (tuple, list)) else s_row.get("id")
-                    cur.execute(
-                        "INSERT INTO user_skills (user_id, skill_id, status) VALUES (%s, %s, 'have') "
-                        "ON DUPLICATE KEY UPDATE status='have'",
-                        (uid, s_id),
-                    )
-            conn.commit()
-            cur.close()
-            conn.close()
-
-            flash("Skills updated successfully.", "success")
-            return redirect(url_for("profile"))
-
-        # 3. Two-Factor Authentication Activation
-        elif action == "enable_mfa":
-            secret = request.form.get("mfa_secret", "").strip()
-            totp_code = request.form.get("totp_code", "").strip()
-
-            if verify_totp_code(secret, totp_code):
                 conn = get_db_connection()
                 cur = conn.cursor()
-                cur.execute("UPDATE users SET mfa_enabled = 1, mfa_secret = %s WHERE id = %s", (secret, uid))
+                cur.execute(
+                    """UPDATE users SET name=%s, education=%s, branch=%s,
+                       career_goal=%s, github_url=%s, linkedin_url=%s WHERE id=%s""",
+                    (name, education, branch, career_goal, github_url, linkedin_url, uid),
+                )
                 conn.commit()
                 cur.close()
                 conn.close()
-                session.pop("mfa_setup_secret", None)
-                flash("Two-Factor Authentication is now active on your account! 🔒", "success")
-            else:
-                flash("Verification code failed. Please check your authenticator clock.", "error")
-            return redirect(url_for("profile"))
 
-        # 4. Two-Factor Authentication Deactivation
-        elif action == "disable_mfa":
-            current_pass = request.form.get("current_password", "")
-            totp_code = request.form.get("totp_code", "").strip()
-            user = get_user_by_id(uid)
+                session["user_name"] = name
+                flash("Profile updated successfully.", "success")
+                return redirect(url_for("profile"))
 
-            if not check_password_hash(user["password_hash"], current_pass):
-                flash("Incorrect password.", "error")
-            elif not verify_totp_code(user.get("mfa_secret", ""), totp_code):
-                flash("Invalid 2FA code.", "error")
-            else:
+            # 2. Update skills list
+            elif action == "skills":
+                skills_input = request.form.get("skills_input", "").strip()
+                new_skills = [s.strip() for s in skills_input.split(",") if s.strip()]
+
                 conn = get_db_connection()
                 cur = conn.cursor()
-                cur.execute("UPDATE users SET mfa_enabled = 0, mfa_secret = '' WHERE id = %s", (uid,))
+                cur.execute("DELETE FROM user_skills WHERE user_id = %s AND status = 'have'", (uid,))
+                for skill in new_skills:
+                    # Ensure skill exists in skills table
+                    cur.execute("INSERT IGNORE INTO skills (name, category) VALUES (%s, 'General')", (skill,))
+                    cur.execute("SELECT id FROM skills WHERE name = %s", (skill,))
+                    s_row = cur.fetchone()
+                    if s_row:
+                        s_id = s_row[0] if isinstance(s_row, (tuple, list)) else s_row.get("id")
+                        cur.execute(
+                            "INSERT INTO user_skills (user_id, skill_id, status) VALUES (%s, %s, 'have') "
+                            "ON DUPLICATE KEY UPDATE status='have'",
+                            (uid, s_id),
+                        )
                 conn.commit()
                 cur.close()
                 conn.close()
-                flash("Two-Factor Authentication has been disabled.", "info")
-            return redirect(url_for("profile"))
 
-        # 5. Change Password with Policy Check
-        elif action == "password":
-            current_pass = request.form.get("current_password", "")
-            new_pass = request.form.get("new_password", "")
-            confirm_pass = request.form.get("confirm_new_password", "")
+                flash("Skills updated successfully.", "success")
+                return redirect(url_for("profile"))
 
-            user = get_user_by_id(uid)
-            if not check_password_hash(user["password_hash"], current_pass):
-                flash("Current password is incorrect.", "error")
-            elif new_pass != confirm_pass:
-                flash("New passwords do not match.", "error")
-            else:
-                is_strong, msg = is_strong_password(new_pass)
-                if not is_strong:
-                    flash(msg, "error")
-                else:
+            # 3. Two-Factor Authentication Activation
+            elif action == "enable_mfa":
+                secret = request.form.get("mfa_secret", "").strip()
+                totp_code = request.form.get("totp_code", "").strip()
+
+                if verify_totp_code(secret, totp_code):
                     conn = get_db_connection()
                     cur = conn.cursor()
-                    cur.execute("UPDATE users SET password_hash = %s WHERE id = %s", (generate_password_hash(new_pass, method="scrypt"), uid))
+                    cur.execute("UPDATE users SET mfa_enabled = 1, mfa_secret = %s WHERE id = %s", (secret, uid))
                     conn.commit()
                     cur.close()
                     conn.close()
-                    flash("Password changed successfully.", "success")
-            return redirect(url_for("profile"))
-
-        # 6. Delete Account (RLS / Tenant Isolation Cascaded)
-        elif action == "delete_account":
-            confirm_email = request.form.get("confirm_email", "").strip().lower()
-            user = get_user_by_id(uid)
-            if confirm_email == user["email"].lower():
-                conn = get_db_connection()
-                cur = conn.cursor()
-                cur.execute("DELETE FROM users WHERE id = %s", (uid,))
-                conn.commit()
-                cur.close()
-                conn.close()
-                session.clear()
-                flash("Your account and all associated data have been permanently deleted.", "info")
-                return redirect(url_for("index"))
-            else:
-                flash("Confirmation email did not match. Account deletion cancelled.", "error")
+                    session.pop("mfa_setup_secret", None)
+                    flash("Two-Factor Authentication is now active on your account! 🔒", "success")
+                else:
+                    flash("Verification code failed. Please check your authenticator clock.", "error")
                 return redirect(url_for("profile"))
+
+            # 4. Two-Factor Authentication Deactivation
+            elif action == "disable_mfa":
+                current_pass = request.form.get("current_password", "")
+                totp_code = request.form.get("totp_code", "").strip()
+                user = get_user_by_id(uid)
+
+                if not check_password_hash(user["password_hash"], current_pass):
+                    flash("Incorrect password.", "error")
+                elif not verify_totp_code(user.get("mfa_secret", ""), totp_code):
+                    flash("Invalid 2FA code.", "error")
+                else:
+                    conn = get_db_connection()
+                    cur = conn.cursor()
+                    cur.execute("UPDATE users SET mfa_enabled = 0, mfa_secret = '' WHERE id = %s", (uid,))
+                    conn.commit()
+                    cur.close()
+                    conn.close()
+                    flash("Two-Factor Authentication has been disabled.", "info")
+                return redirect(url_for("profile"))
+
+            # 5. Change Password with Policy Check
+            elif action == "password":
+                current_pass = request.form.get("current_password", "")
+                new_pass = request.form.get("new_password", "")
+                confirm_pass = request.form.get("confirm_new_password", "")
+
+                user = get_user_by_id(uid)
+                if not check_password_hash(user["password_hash"], current_pass):
+                    flash("Current password is incorrect.", "error")
+                elif new_pass != confirm_pass:
+                    flash("New passwords do not match.", "error")
+                else:
+                    is_strong, msg = is_strong_password(new_pass)
+                    if not is_strong:
+                        flash(msg, "error")
+                    else:
+                        conn = get_db_connection()
+                        cur = conn.cursor()
+                        cur.execute("UPDATE users SET password_hash = %s WHERE id = %s", (generate_password_hash(new_pass, method="scrypt"), uid))
+                        conn.commit()
+                        cur.close()
+                        conn.close()
+                        flash("Password changed successfully.", "success")
+                return redirect(url_for("profile"))
+
+            # 6. Delete Account (RLS / Tenant Isolation Cascaded)
+            elif action == "delete_account":
+                confirm_email = request.form.get("confirm_email", "").strip().lower()
+                user = get_user_by_id(uid)
+                if confirm_email == user["email"].lower():
+                    conn = get_db_connection()
+                    cur = conn.cursor()
+                    cur.execute("DELETE FROM users WHERE id = %s", (uid,))
+                    conn.commit()
+                    cur.close()
+                    conn.close()
+                    session.clear()
+                    flash("Your account and all associated data have been permanently deleted.", "info")
+                    return redirect(url_for("index"))
+                else:
+                    flash("Confirmation email did not match. Account deletion cancelled.", "error")
+                    return redirect(url_for("profile"))
+        except Exception:
+            flash("Unable to save changes to storage right now. Please try again.", "error")
+            return redirect(url_for("profile"))
 
     user = get_user_by_id(uid)
     # Generate ephemeral setup secret if 2FA not enabled
@@ -1506,15 +1510,33 @@ def data_rights():
 @app.route("/test-db")
 def test_db():
     try:
-        conn = get_db_connection()
+        conn = get_db_connection(force_mysql_retry=True)
+        is_sqlite = isinstance(conn, SQLiteConnectionWrapper)
         cur = conn.cursor()
-        cur.execute("SHOW TABLES;")
-        tables = [t[0] for t in cur.fetchall()]
+        cur.execute("SELECT 1")
+        cur.fetchone()
+        if is_sqlite:
+            cur.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
+            tables = [str(escape(t[0])) for t in cur.fetchall()]
+            storage_note = "custom SQLITE_PATH" if os.getenv("SQLITE_PATH", "").strip() else "local fallback file"
+            status_html = (
+                f"<h3>[FALLBACK] SQLite Database Connected</h3>"
+                f"<p>Backend: SQLite ({storage_note})</p>"
+                f"<p>Active tables: {', '.join(tables)}</p>"
+            )
+        else:
+            cur.execute("SHOW TABLES;")
+            tables = [str(escape(t[0])) for t in cur.fetchall()]
+            status_html = (
+                f"<h3>[ONLINE] MySQL Database Connected Successfully</h3>"
+                f"<p>Backend: MySQL</p>"
+                f"<p>Active tables: {', '.join(tables)}</p>"
+            )
         cur.close()
         conn.close()
-        return f"<h3>[ONLINE] MySQL Database Connected Successfully</h3><p>Active tables: {', '.join(tables)}</p>"
-    except Exception as e:
-        return f"<h3>[OFFLINE] Database Connection Notice</h3><p>Persistent storage active.</p>"
+        return status_html
+    except Exception:
+        return "<h3>[OFFLINE] Database Connection Error</h3><p>Unable to connect to database.</p>", 503
 
 
 if __name__ == "__main__":

@@ -8,6 +8,7 @@ to SQLite so the application is always functional out-of-the-box.
 import os
 import re
 import json
+import time
 import sqlite3
 import mysql.connector
 from mysql.connector import Error
@@ -34,6 +35,21 @@ DB_USER = os.getenv("DB_USER", "career_app")
 DB_PASSWORD = os.getenv("DB_PASSWORD", "")
 
 _USE_SQLITE_FALLBACK = False
+_LAST_MYSQL_FAILURE_AT = 0.0
+_MYSQL_RETRY_INTERVAL = 30.0  # seconds before retrying an unreachable/failed MySQL host
+
+
+def get_sqlite_db_path() -> str:
+    """Return configured SQLITE_PATH or default career_copilot.db under _BASE_DIR."""
+    custom_path = os.getenv("SQLITE_PATH", "").strip()
+    return custom_path if custom_path else os.path.join(_BASE_DIR, "career_copilot.db")
+
+
+def reset_db_fallback() -> None:
+    """Reset MySQL fallback state so the next connection attempt tries MySQL."""
+    global _USE_SQLITE_FALLBACK, _LAST_MYSQL_FAILURE_AT
+    _USE_SQLITE_FALLBACK = False
+    _LAST_MYSQL_FAILURE_AT = 0.0
 
 
 class SQLiteCursorWrapper:
@@ -107,11 +123,17 @@ class SQLiteConnectionWrapper:
         return True
 
 
-def get_db_connection():
-    """Return a live MySQL connection using host.env credentials, or SQLite fallback."""
-    global _USE_SQLITE_FALLBACK
+def get_db_connection(force_mysql_retry: bool = False):
+    """Return a live MySQL connection using env credentials, or SQLite fallback."""
+    global _USE_SQLITE_FALLBACK, _LAST_MYSQL_FAILURE_AT
 
-    if not _USE_SQLITE_FALLBACK:
+    should_try_mysql = (
+        force_mysql_retry
+        or not _USE_SQLITE_FALLBACK
+        or (time.monotonic() - _LAST_MYSQL_FAILURE_AT) >= _MYSQL_RETRY_INTERVAL
+    )
+
+    if should_try_mysql:
         try:
             conn = mysql.connector.connect(
                 host=os.getenv("DB_HOST", "127.0.0.1"),
@@ -122,13 +144,20 @@ def get_db_connection():
                 charset="utf8mb4",
                 use_unicode=True,
                 autocommit=False,
+                connection_timeout=5,
             )
+            _USE_SQLITE_FALLBACK = False
+            _LAST_MYSQL_FAILURE_AT = 0.0
             return conn
         except mysql.connector.Error as err:
             print(f"[DB Notice] MySQL connection failed ({err.msg}). Falling back to SQLite.")
             _USE_SQLITE_FALLBACK = True
+            _LAST_MYSQL_FAILURE_AT = time.monotonic()
 
-    db_path = os.path.join(os.path.dirname(__file__), "career_copilot.db")
+    db_path = get_sqlite_db_path()
+    db_dir = os.path.dirname(db_path)
+    if db_dir:
+        os.makedirs(db_dir, exist_ok=True)
     raw_conn = sqlite3.connect(db_path, timeout=10.0)
     raw_conn.execute("PRAGMA foreign_keys = ON;")
     return SQLiteConnectionWrapper(raw_conn)
